@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import WebSocket from 'ws'
@@ -14,52 +14,38 @@ export function serverURL(input = process.env.SCOUT_SERVER ?? defaultServer) {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
     throw Error('远程服务器需要 HTTPS 或 WSS')
   }
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') throw Error('请填写服务器根地址')
+  if (url.pathname !== '/' || url.search || url.hash) throw Error('请填写服务器根地址')
   return url
 }
 export async function getSession(command: string, args: string[]): Promise<Session> {
   const base = serverURL()
   const directory = join(process.env.SCOUT_HOME ?? join(homedir(), '.scout'), createHash('sha256').update(base.origin).digest('hex'))
-  const code = command === 'create' ? '' : codeSchema.parse(args[0]?.toUpperCase())
-  async function readSaved() {
-    let data: string
-    try { data = await readFile(join(directory, code + '.json'), 'utf8') }
-    catch { throw Error('此终端没有该服务器和房间的座位凭证') }
-    const saved = credentialsSchema.parse(JSON.parse(data))
-    if (saved.code !== code) throw Error('座位凭证与房间码不匹配')
+  const file = (room: string) => join(directory, room + '.json')
+  const readSaved = async (room: string) => {
+    const saved = credentialsSchema.parse(JSON.parse(await readFile(file(room), 'utf8')))
     return { base, ...saved }
   }
-  if (command === 'resume') return readSaved()
+  const code = command === 'create' ? '' : codeSchema.parse(args[0]?.toUpperCase())
+  if (command === 'resume') {
+    try { return await readSaved(code) }
+    catch { throw Error('此终端没有该服务器和房间的座位凭证') }
+  }
   const name = nameSchema.parse(args[command === 'create' ? 0 : 1])
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  async function claim(room: string, token: string) {
-    const file = join(directory, room + '.json'), temp = file + '.' + randomUUID()
-    try {
-      await writeFile(temp, JSON.stringify({ code: room, token }), { flag: 'wx', mode: 0o600 })
-      // A hard link publishes the complete credential atomically and never overwrites another terminal's claim.
-      await link(temp, file)
-    } finally { await rm(temp, { force: true }) }
-  }
-  let token: string | undefined
-  if (command === 'join') {
-    try { await claim(code, randomUUID()) }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
-    token = (await readSaved()).token
-  }
-  const res = await fetch(new URL(command === 'create' ? 'rooms' : 'rooms/' + code + '/join', base), {
-    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+  const token = command === 'join' ? (await readSaved(code).catch(() => null))?.token : undefined
+  const res = await fetch(new URL(command === 'create' ? 'rooms' : `rooms/${code}/join`, base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, token }), signal: AbortSignal.timeout(15000),
   })
   const body = await res.json() as Record<string, unknown>
   if (!res.ok) throw Error(typeof body.message === 'string' ? body.message : '入座失败')
   const saved = credentialsSchema.parse(body)
-  if (command === 'create') await claim(saved.code, saved.token)
-  else if (saved.code !== code || saved.token !== token) throw Error('服务器返回的座位与本机凭证不匹配')
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  await writeFile(file(saved.code), JSON.stringify(saved), { mode: 0o600 })
   return { base, ...saved }
 }
 
 export function connect(session: Session, update: (v: View) => void, status: (text: string, busy: boolean) => void) {
-  const url = new URL('rooms/' + session.code + '/socket', session.base)
+  const url = new URL(`rooms/${session.code}/socket`, session.base)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   let socket: WebSocket, retry: ReturnType<typeof setTimeout>, attempt = 0, closed = false, pending = true
   function open() {
@@ -69,7 +55,6 @@ export function connect(session: Session, update: (v: View) => void, status: (te
       if (closed) return
       try {
         const msg = responseSchema.parse(JSON.parse(data.toString()))
-        if (msg.view.code !== session.code) throw Error('房间码不符')
         attempt = 0; pending = false
         update(msg.view)
         status(msg.type === 'error' ? msg.message : '', false)
