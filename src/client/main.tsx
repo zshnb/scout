@@ -8,21 +8,15 @@ import type { View } from '../protocol.ts'
 
 function App({ session }: { session?: Session }) {
   const [view, setView] = useState<View>()
-  const [notice, setNotice] = useState('连接房间中…')
-  const [busy, setBusy] = useState(true)
+  const [notice, setNotice] = useState(session ? '连接房间中…' : '')
+  const [busy, setBusy] = useState(Boolean(session))
   const live = useRef<ReturnType<typeof connect> | null>(null)
   useEffect(() => {
     const notify = createGameNotifier(message => process.stdout.write(message), { local: !session })
-    const receive = (v: View) => {
-      notify(v)
-      setView(v)
-    }
-    if (session) {
-      live.current = connect(session, receive, (s, b) => { setNotice(s); setBusy(b) })
-    } else {
-      setBusy(false); setNotice('')
-      live.current = startDemo(receive, setNotice)
-    }
+    const receive = (v: View) => { notify(v); setView(v) }
+    live.current = session
+      ? connect(session, receive, (s, b) => { setNotice(s); setBusy(b) })
+      : startDemo(receive, setNotice)
     return () => live.current?.close()
   }, [session])
   if (!view) return <Text>{notice}</Text>

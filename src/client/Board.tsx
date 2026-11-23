@@ -124,9 +124,9 @@ function Screen({ view: v, submit, busy, notice, local, width, height }: Props &
     }
     if (!myTurn) return
     if (mode === 'idle') {
-      if (k === 's' || ((k === 'c' || k === 'b') && (k === 'c' ? canScout : canCombo))) {
-        setMode(k === 's' ? 'show' : k === 'c' ? 'scout' : 'combo')
-        setPick({ end: 'left', flip: false, at: 0 })
+      const next = k === 's' ? 'show' : k === 'c' && canScout ? 'scout' : k === 'b' && canCombo ? 'combo' : null
+      if (next) {
+        setMode(next); setPick({ end: 'left', flip: false, at: 0 })
         setStep('pick'); setCursor(0); setAnchor(null)
       }
       return
@@ -160,8 +160,7 @@ function Screen({ view: v, submit, busy, notice, local, width, height }: Props &
       return
     }
     if (step === 'confirm' && key.return) {
-      if (mode === 'scout') send({ type: 'scout', ...pick })
-      if (mode === 'combo' && legal) send({ type: 'combo', ...pick, from, to })
+      send(mode === 'combo' ? { type: 'combo', ...pick, from, to } : { type: 'scout', ...pick })
     }
   })
 
@@ -190,10 +189,10 @@ function Screen({ view: v, submit, busy, notice, local, width, height }: Props &
       <Text color={mint} bold>{final ? '最终排名 · ' + winners.join('、') + (winners.length > 1 ? ' 共享胜利' : ' 获胜') : '本轮结算'}</Text>
       {!final && confirmed && <Text bold>待确认 · {waiting.join('、')}</Text>}
       <Text>{playerName(v.result.winner)} · {{ empty: '出光手牌', unchallenged: '其余玩家均只 Scout', blocked: '对手无合法行动' }[v.result.reason]}</Text>
-      {ranked.map((p, j) => {
+      {ranked.map(p => {
         const score = v.result!.scores[p.i]
         const place = ranked.findIndex(other => other.total === p.total) + 1
-        return <Text key={p.i}>{final ? '#' + place + ' ' : ''}{playerName(p.i)}　得分牌 {score.captured} + 筹码 {score.chips} − 扣牌 {score.penalty} = {score.points}　累计 {ranked[j].total}</Text>
+        return <Text key={p.i}>{final ? '#' + place + ' ' : ''}{playerName(p.i)}　得分牌 {score.captured} + 筹码 {score.chips} − 扣牌 {score.penalty} = {score.points}　累计 {p.total}</Text>
       })}
     </Box>
     if (final) hint = '[Ctrl+C] 离开'
@@ -227,20 +226,17 @@ function Screen({ view: v, submit, busy, notice, local, width, height }: Props &
         </Box>
       ))}
     </Box>
-    content = <Box flexDirection="column">
-      <Box gap={sidebar ? 1 : 0}>
-        <Box flexDirection="column" width={cardWidth}>
-          <Text bold color={amber}>{picking ? (mode === 'combo' ? 'Scout & Show' : 'Scout') + ' · 预览' : '桌面牌组'}</Text>
-          {picking && <Text>取{pick.end === 'left' ? '左' : '右'}端 {v.table[pick.end === 'left' ? 0 : v.table.length - 1][0]} → {hand[pick.at][0]}　插在第 {pick.at + 1} 位</Text>}
-          <Text dimColor>{table.length ? playerName(v.owner!) + '打出 · ' + describe(table) : '桌面为空，可自由领出'}</Text>
-          <Cards cards={table} width={cardWidth} />
-          <Text bold color={amber}>{picking ? '插入后的手牌' : '我的手牌'} · {hand.length} 张</Text>
-          <Cards cards={hand} width={cardWidth} range={handRange} inserted={picking ? pick.at : undefined} />
-          {inRange && <Text color={legal ? mint : amber}>{describe(selection)} · {legal ? '可以出牌' : '不能出牌'}</Text>}
-        </Box>
-        {sidebar && roster}
+    content = <Box flexDirection={sidebar ? 'row' : 'column'} gap={sidebar ? 1 : 0}>
+      <Box flexDirection="column" width={cardWidth}>
+        <Text bold color={amber}>{picking ? (mode === 'combo' ? 'Scout & Show' : 'Scout') + ' · 预览' : '桌面牌组'}</Text>
+        {picking && <Text>取{pick.end === 'left' ? '左' : '右'}端 {v.table[pick.end === 'left' ? 0 : v.table.length - 1][0]} → {hand[pick.at][0]}　插在第 {pick.at + 1} 位</Text>}
+        <Text dimColor>{table.length ? playerName(v.owner!) + '打出 · ' + describe(table) : '桌面为空，可自由领出'}</Text>
+        <Cards cards={table} width={cardWidth} />
+        <Text bold color={amber}>{picking ? '插入后的手牌' : '我的手牌'} · {hand.length} 张</Text>
+        <Cards cards={hand} width={cardWidth} range={handRange} inserted={picking ? pick.at : undefined} />
+        {inRange && <Text color={legal ? mint : amber}>{describe(selection)} · {legal ? '可以出牌' : '不能出牌'}</Text>}
       </Box>
-      {!sidebar && roster}
+      {roster}
     </Box>
     if (myTurn) {
       if (mode === 'idle') hint = '[S] Show' + (canScout ? '   [C] Scout' : '') + (canCombo ? '   [B] Scout & Show' : '')
