@@ -102,7 +102,6 @@ export function acceptsRevision(game: Game, action: Action, seen: number, curren
 export function apply(game: Game, seat: number, action: Action, deck?: Card[]): Game {
   const g = structuredClone(game)
   const p = g.players[seat]
-  if (!p) throw Error('座位不存在')
   const n = g.players.length
   if (action.type === 'start' || action.type === 'next') {
     if (action.type === 'start') {
@@ -117,8 +116,7 @@ export function apply(game: Game, seat: number, action: Action, deck?: Card[]): 
       if (confirmed.length < n) return g
     }
     const cards = n === 2 && g.round === 1 ? g.reserve : deck
-    const expected = n === 3 ? 36 : n === 5 ? 45 : n === 2 && g.round === 1 ? 22 : 44
-    if (cards?.length !== expected) throw Error('牌堆张数有误')
+    if (!cards) throw Error('缺少牌堆')
     deal(g, cards)
     return g
   }
