@@ -41,21 +41,10 @@ export default {
 } satisfies ExportedHandler<Env>
 
 async function readSeat(req: Request) {
-  const reader = req.body?.getReader()
-  if (!reader) return failure('请填写昵称', 400)
-  const decoder = new TextDecoder()
-  let size = 0, body = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > 1024) { await reader.cancel(); return failure('请求过长', 413) }
-    body += decoder.decode(value, { stream: true })
-  }
   try {
-    const parsed = seatRequest.safeParse(JSON.parse(body + decoder.decode()))
+    const parsed = seatRequest.safeParse(await req.json())
     if (parsed.success) return parsed.data
-  } catch { /* Invalid JSON uses the same client-facing error. */ }
+  } catch {}
   return failure('请提供 1–16 字的有效昵称', 400)
 }
 
@@ -63,8 +52,6 @@ export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL)')
-    const connected = ctx.getWebSockets().length
-    if (connected) console.info('SCOUT restored attached sockets', connected)
   }
   private load(): Snapshot | null {
     const row = this.ctx.storage.sql.exec<{ snapshot: string }>('SELECT snapshot FROM room WHERE id = 1').toArray()[0]
@@ -87,8 +74,8 @@ export class Room extends DurableObject<Env> {
     const path = new URL(req.url).pathname
     if (path.endsWith('/socket')) {
       if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return failure('需要 WebSocket', 426)
-      const auth = req.headers.get('Authorization') ?? ''
-      if (!/^Bearer [a-f0-9-]{36}$/i.test(auth)) return failure('重连凭证无效', 401)
+      const auth = req.headers.get('Authorization')
+      if (!auth?.startsWith('Bearer ')) return failure('重连凭证无效', 401)
       const key = await digest(auth.slice(7))
       const state = this.load()
       const seat = state?.keys.indexOf(key) ?? -1
@@ -124,12 +111,12 @@ export class Room extends DurableObject<Env> {
   }
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const s = this.load()!
-    if (typeof raw !== 'string' || raw.length > 1024) return this.send(ws, s, '请求无效')
-    let decoded: unknown
-    try { decoded = JSON.parse(raw) } catch { return this.send(ws, s, '请求格式无效') }
-    const msg = commandSchema.safeParse(decoded)
-    if (!msg.success) return this.send(ws, s, '操作格式无效')
-    const { action, revision } = msg.data
+    let msg: ReturnType<typeof commandSchema.parse>
+    try {
+      if (typeof raw !== 'string') throw Error()
+      msg = commandSchema.parse(JSON.parse(raw))
+    } catch { return this.send(ws, s, '操作格式无效') }
+    const { action, revision } = msg
     if (!acceptsRevision(s.game, action, revision, s.revision)) return this.send(ws, s, '局面已更新，请重新确认')
     const n = s.game.players.length
     const fresh = action.type === 'start' || (action.type === 'next' && n !== 2)
@@ -137,14 +124,11 @@ export class Room extends DurableObject<Env> {
       const game = apply(s.game, ws.deserializeAttachment(), action, fresh ? shuffledDeck(n, Math.random) : undefined)
       if (game === s.game) return this.send(ws, s)
       s.game = game
-    } catch (e) { return this.send(ws, s, e instanceof Error ? e.message : '非法操作') }
+    } catch (e) { return this.send(ws, s, (e as Error).message) }
     s.revision++
     this.save(s)
     this.broadcast(s)
   }
-  webSocketClose(ws: WebSocket, code: number, reason: string) {
-    if (code === 1000 || (code >= 3000 && code <= 4999)) ws.close(code, reason)
-    else ws.close()
-  }
+  webSocketClose(ws: WebSocket) { ws.close() }
   webSocketError(ws: WebSocket) { ws.close(1011, '连接中断') }
 }
