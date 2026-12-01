@@ -4,12 +4,15 @@ import type { View } from '../protocol.ts'
 type SystemNotifier = (message: string, onFailure: () => void) => void
 
 const notifyMac: SystemNotifier = (message, onFailure) => {
-  execFile('/usr/bin/osascript', [
-    '-e', 'on run argv',
-    '-e', 'display notification (item 1 of argv) with title "SCOUT"',
-    '-e', 'end run',
-    message,
-  ], { timeout: 3000 }, error => { if (error) onFailure() })
+  execFile('terminal-notifier', ['-title', 'SCOUT', '-message', message], { timeout: 3000 }, error => {
+    if (!error) return
+    execFile('/usr/bin/osascript', [
+      '-e', 'on run argv',
+      '-e', 'display notification (item 1 of argv) with title "SCOUT"',
+      '-e', 'end run',
+      message,
+    ], { timeout: 3000 }, error => { if (error) onFailure() })
+  })
 }
 
 export function createGameNotifier(
