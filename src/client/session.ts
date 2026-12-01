@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import WebSocket from 'ws'
@@ -23,6 +23,7 @@ export async function getSession(command: string, args: string[]): Promise<Sessi
   const file = (room: string) => join(directory, room + '.json')
   const readSaved = async (room: string) => {
     const saved = credentialsSchema.parse(JSON.parse(await readFile(file(room), 'utf8')))
+    if (saved.code !== room) throw Error('座位凭证与房间码不匹配')
     return { base, ...saved }
   }
   const code = command === 'create' ? '' : codeSchema.parse(args[0]?.toUpperCase())
@@ -33,14 +34,21 @@ export async function getSession(command: string, args: string[]): Promise<Sessi
   const name = nameSchema.parse(args[command === 'create' ? 0 : 1])
   const token = command === 'join' ? (await readSaved(code).catch(() => null))?.token : undefined
   const res = await fetch(new URL(command === 'create' ? 'rooms' : `rooms/${code}/join`, base), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, token }), signal: AbortSignal.timeout(15000),
   })
   const body = await res.json() as Record<string, unknown>
   if (!res.ok) throw Error(typeof body.message === 'string' ? body.message : '入座失败')
   const saved = credentialsSchema.parse(body)
   await mkdir(directory, { recursive: true, mode: 0o700 })
-  await writeFile(file(saved.code), JSON.stringify(saved), { mode: 0o600 })
+  const destination = file(saved.code)
+  const temp = destination + '.' + randomUUID()
+  try {
+    await writeFile(temp, JSON.stringify(saved), { mode: 0o600 })
+    await rename(temp, destination)
+  } finally {
+    await rm(temp, { force: true })
+  }
   return { base, ...saved }
 }
 
